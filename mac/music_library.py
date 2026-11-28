@@ -60,6 +60,9 @@ SOURCES_PATH = PROJECT_ROOT / "config" / "music_sources.yaml"
 ARCHIVE_BASE = os.environ.get("WRIT_ARCHIVE_BASE", "https://archive.org")
 USER_AGENT = "music-library-pull/1.0"
 LOSSLESS_EXTENSIONS = {".flac", ".wav", ".aif", ".aiff"}
+# WIT-FM's own generated music may be MP3 or AAC (the old station's is). It
+# still gets a FLAC air copy, but the catalog never calls it lossless.
+LOSSY_EXTENSIONS = {".mp3", ".m4a", ".aac", ".ogg", ".opus"}
 AIR_RATE = 44100
 # Roughly what a 16/44.1 FLAC of acoustic music takes, for disk estimates.
 AIR_BYTES_PER_HOUR = 380e6
@@ -472,10 +475,15 @@ def tracks_from_archive(metadata: dict, source: Source) -> list[Track]:
     return tracks
 
 
-def tracks_from_folder(folder: Path) -> list[Track]:
+def tracks_from_folder(folder: Path, *, generated: bool = False) -> list[Track]:
+    """The audio files under folder, including subfolders. Classical takes
+    lossless files only. Generated music (WIT-FM's own) may also be lossy, and
+    the .json the old station's music generator wrote beside each file
+    supplies its display name."""
+    extensions = LOSSLESS_EXTENSIONS | (LOSSY_EXTENSIONS if generated else set())
     tracks = []
     for path in sorted(folder.rglob("*")):
-        if not path.is_file() or path.suffix.lower() not in LOSSLESS_EXTENSIONS:
+        if not path.is_file() or path.name.startswith(".") or path.suffix.lower() not in extensions:
             continue
         result = subprocess.run(
             ["ffprobe", "-v", "error", "-show_entries", "format=duration:format_tags:stream_tags",
@@ -492,14 +500,39 @@ def tracks_from_folder(folder: Path) -> list[Track]:
             length = float(fmt.get("duration"))
         except (TypeError, ValueError):
             length = None
+        title = tags.get("title")
+        if generated:
+            title = _sidecar_name(path) or title
         tracks.append(Track(
-            name=path.relative_to(folder).as_posix(), title=tags.get("title"),
+            name=path.relative_to(folder).as_posix(), title=title,
             artist=tags.get("artist") or tags.get("album_artist") or tags.get("performer"),
             album=tags.get("album"), composer=tags.get("composer"),
             number=_track_number(tags.get("track")), length=length, size=path.stat().st_size,
             master=path,
         ))
     return tracks
+
+
+def _sidecar_name(path: Path) -> str | None:
+    """display_name from the .json beside a generated file, if there is one."""
+    try:
+        name = json.loads(path.with_suffix(".json").read_text(encoding="utf-8")).get("display_name")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return name.strip() if isinstance(name, str) and name.strip() else None
+
+
+# The old station's music files are named <show>_<genre and mood>_<bpm>_<title>_<take>,
+# e.g. day_shift_positive_112_forward_motion_003.
+_GENERATED_STEM_RE = re.compile(r"_\d{2,3}_(?P<title>[a-z][a-z0-9_]*?)(?:_\d{1,4})?$")
+
+
+def title_from_stem(stem: str) -> str:
+    """A readable title from a file name: "Forward Motion" from the example above."""
+    match = _GENERATED_STEM_RE.search(stem)
+    if match:
+        return match.group("title").replace("_", " ").title()
+    return stem.replace("_", " ").strip()
 
 
 def _order(tracks: list[Track]) -> list[Track]:
@@ -544,6 +577,11 @@ def group_tracks(tracks: list[Track], source: Source) -> list[PlannedWork]:
                     title = template.format(number=number.group(1), key=key_sig.group(1),
                                             catalog=catalog_no.group(1))
             groups.append((title, members, [t.title or t.stem for t in members]))
+    elif source.grouping == "track":
+        # One work per file: songs, with no movements to keep together.
+        for t in sorted(tracks, key=lambda t: t.name):
+            title = t.title if source.title_from == "tag" and t.title else title_from_stem(t.stem)
+            groups.append((title, [t], [None]))
     elif source.grouping == "movements":
         by_work: dict[str, list[tuple[Track, str | None]]] = collections.OrderedDict()
         for t in tracks:
@@ -739,6 +777,7 @@ class Result:
     skipped: str | None = None
     rejected: list[str] = field(default_factory=list)
     unairable: list[str] = field(default_factory=list)
+    error: str | None = None  # the work could not be added (e.g. an unreadable file)
 
 
 def ingest(catalog: Catalog, work: PlannedWork, air_root: Path, *, jobs: int = 2,
@@ -776,10 +815,13 @@ def ingest(catalog: Catalog, work: PlannedWork, air_root: Path, *, jobs: int = 2
     files = []
     for t, part, air, cutoff in zip(work.tracks, work.parts, air_paths, cutoffs):
         info = cat.probe(air)
+        # The air copy is always FLAC; it is only lossless if the master was.
+        master_lossless = cat.probe(t.master).lossless if t.master else info.lossless
         files.append({
             "path": str(air), "master_path": str(t.master), "part_title": part,
             "codec": info.codec, "sample_rate": info.sample_rate, "bit_depth": info.bit_depth,
-            "channels": info.channels, "duration_sec": info.duration_sec, "lossless": info.lossless,
+            "channels": info.channels, "duration_sec": info.duration_sec,
+            "lossless": info.lossless and master_lossless,
             "sha256": cat.sha256_file(air), "hf_cutoff_hz": cutoff,
         })
     lufs, peak = cat.measure_loudness(air_paths)
@@ -818,7 +860,8 @@ def write_report(library: Path, source: Source, results: Sequence[Result]) -> Pa
             "work_id": r.work_id, "title": w.title, "composer": w.composer, "performer": w.performer,
             "credit": w.credit, "form": w.form, "tags": sorted(w.tags), "minutes": round(w.hours * 60, 1),
             "composition_year": w.composition_year, "composition_basis": w.composition_basis or None,
-            "status": r.status or ("rejected" if r.rejected else None), "skipped": r.skipped,
+            "status": r.status or ("rejected" if r.rejected else "failed" if r.error else None),
+            "skipped": r.skipped, "error": r.error,
             "quarantine": w.quarantine or None, "review": w.review or None,
             "rejected": r.rejected or None, "not_airable": r.unairable or None,
             "files": [t.name for t in w.tracks],
@@ -885,13 +928,22 @@ def ingest_all(catalog: Catalog, source: Source, works: list[PlannedWork], libra
                jobs: int, spectral: bool, log: Callable[[str], None]) -> list[Result]:
     results = []
     for i, work in enumerate(works, start=1):
-        result = ingest(catalog, work, library / "air", jobs=jobs, spectral=spectral, log=log)
+        # One bad file must not stop a long import: note it and carry on.
+        try:
+            result = ingest(catalog, work, library / "air", jobs=jobs, spectral=spectral, log=log)
+        except (LibraryError, cat.CatalogError, OSError, ValueError, subprocess.SubprocessError) as exc:
+            result = Result(work, error=str(exc).strip()[-300:] or type(exc).__name__)
         results.append(result)
-        state = result.skipped or (f"REJECTED: {result.rejected[0]}" if result.rejected else result.status)
+        if result.error:
+            state = f"FAILED: {result.error}"
+        else:
+            state = result.skipped or (f"REJECTED: {result.rejected[0]}" if result.rejected else result.status)
         log(f"  [{i}/{len(works)}] {work.title}: {state}")
     report = write_report(library, source, results)
     added = [r for r in results if r.work_id]
-    log(f"{source.name}: added {len(added)} works, {sum(r.work.hours for r in added):.1f} h; report {report}")
+    failed = [r for r in results if r.error]
+    log(f"{source.name}: added {len(added)} works, {sum(r.work.hours for r in added):.1f} h"
+        + (f", {len(failed)} failed" if failed else "") + f"; report {report}")
     return results
 
 
@@ -930,7 +982,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_fetch.add_argument("--jobs", type=int, default=2, help="parallel conversions")
     p_fetch.add_argument("--no-spectral", action="store_true")
 
-    p_local = sub.add_parser("local", help="add a folder of lossless files (Musopen downloads, CD rips)")
+    p_local = sub.add_parser("local", help="add a folder of music: lossless files for classical (Musopen "
+                                           "downloads, CD rips); WIT-FM's generated music may be MP3")
     p_local.add_argument("folder", type=Path)
     p_local.add_argument("--source", required=True, help="a name for this source, e.g. musopen-site")
     p_local.add_argument("--license", required=True, choices=("cc0", "public_domain", "generated"))
@@ -939,7 +992,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_local.add_argument("--credit", required=True, help='e.g. "{performer} via Musopen"')
     p_local.add_argument("--license-evidence", default="")
     p_local.add_argument("--source-url")
-    p_local.add_argument("--grouping", default="movements", choices=("album", "folder", "catalog_number", "movements"))
+    p_local.add_argument("--grouping", choices=("album", "folder", "catalog_number", "movements", "track"),
+                         help="how files make works (default: movements; track, one work per file, "
+                              "for --kind generated)")
     p_local.add_argument("--title-from", default="tag", choices=("tag", "filename"))
     p_local.add_argument("--composer")
     p_local.add_argument("--performer")
@@ -989,25 +1044,28 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 1 if failed else 0
 
         if args.cmd == "local":
+            generated = args.kind == "generated"
             source = Source(
                 name=args.source, license=args.license, credit=args.credit,
-                license_evidence=args.license_evidence, grouping=args.grouping,
+                license_evidence=args.license_evidence,
+                grouping=args.grouping or ("track" if generated else "movements"),
                 title_from=args.title_from, verify=args.verify, composer=args.composer,
                 performer=args.performer, year=args.year, tags=tuple(args.tag),
                 source_url=args.source_url, description=f"local folder {args.folder}",
                 kind=args.kind,
             )
-            tracks = tracks_from_folder(args.folder.expanduser())
+            tracks = tracks_from_folder(args.folder.expanduser(), generated=generated)
             if not tracks:
-                parser.error(f"no lossless files (FLAC, WAV, AIFF) under {args.folder}")
+                wanted = "audio files" if generated else "lossless files (FLAC, WAV, AIFF)"
+                parser.error(f"no {wanted} under {args.folder}")
             works = group_tracks(tracks, source)
             print_plan(source, tracks, works)
             if args.dry_run:
                 return 0
-            ingest_all(catalog, source, works, library, jobs=args.jobs,
-                       spectral=not args.no_spectral, log=print)
+            results = ingest_all(catalog, source, works, library, jobs=args.jobs,
+                                 spectral=not args.no_spectral, log=print)
             _print_totals(catalog)
-            return 0
+            return 1 if any(r.error for r in results) else 0
 
         if args.cmd == "approve":
             chosen = args.reason or ["license"]

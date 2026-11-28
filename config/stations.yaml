@@ -62,12 +62,13 @@ stations:
       stream_genre: AI Radio
       stream_description: Codex directed autonomous radio
 
-  # WIT-FM Next: the overhaul, built beside the live station on its own mount
-  # (development plan, Phase 0). It replaces /stream at the Phase 3 cutover.
+  # WIT-FM, the overhaul: built beside the old station on /next (development
+  # plan, Phase 0). On the Hetzner server it replaces /stream: there
+  # WRIT_STREAM_MOUNT=/stream moves it (docs/live-setup.md, section 6.8).
   # Scripts come from one OpenAI-compatible endpoint on the Halo; there is no
   # operator agent loop. Classical runs from a deterministic planner.
   wit-next:
-    call_sign: WIT-FM Next
+    call_sign: WIT-FM
     agent:
       kind: openai
     llm:
@@ -83,6 +84,6 @@ stations:
       mount: /next
       api_port: 8002
       source_password_env: WRIT_SOURCE_PASSWORD
-      stream_name: WIT-FM Next
+      stream_name: WIT-FM
       stream_genre: Radio
-      stream_description: Staging mount for the WIT-FM overhaul
+      stream_description: WIT-FM

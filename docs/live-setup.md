@@ -413,6 +413,13 @@ once the number is registered (A2P 10DLC or toll-free verification).
    python3 tools/pull_music.py local ~/safe-tracks --source safe --kind generated --license generated --credit "Generated for WIT-FM"
    ```
 
+   Generated music may be MP3 or AAC. Each file becomes one work, and its
+   FLAC air copy is never marked lossless. A file's title comes from the
+   `.json` beside it (the old station's `display_name`), else its title tag,
+   else its name: `day_shift_positive_112_forward_motion_003.mp3` airs as
+   "Forward Motion". A file that won't convert is listed as failed in the
+   report, and the import carries on.
+
    The same rule will apply to the Phase 2 producers: tracks they put in
    the buffer need catalog entries. Station IDs in `library/ids/` and
    talk are not logged as airplay.
@@ -634,10 +641,11 @@ The new station runs from its own folder under systemd, like everything else
 on the server (`deploy/systemd/`). `WRIT_STREAM_MOUNT=/stream` points it at
 `/stream`; Liquidsoap also serves `/lossless`.
 
-1. Get the code, beside the old station's folder:
+1. Get the code, beside the old station's folder (or bring it up to date if
+   it's already there):
 
    ```bash
-   sudo -u ubuntu git clone -b claude/new-session-lo0i2u https://github.com/Yothisislogan/Witradio.git /home/ubuntu/witfm
+   if [ -d /home/ubuntu/witfm/.git ]; then sudo -u ubuntu git -C /home/ubuntu/witfm pull --ff-only; else sudo -u ubuntu git clone -b claude/new-session-lo0i2u https://github.com/Yothisislogan/Witradio.git /home/ubuntu/witfm; fi
    ```
 
 2. Install Liquidsoap (2.2 on Ubuntu 24.04) and PyYAML:
@@ -646,11 +654,24 @@ on the server (`deploy/systemd/`). `WRIT_STREAM_MOUNT=/stream` points it at
    apt update && apt install -y liquidsoap python3-yaml
    ```
 
-3. Load the old station's music as the safe library, labeled as WIT-FM's own
-   generated music:
+3. Load the old station's music (`/home/ubuntu/Witradio/output/music_bumpers`,
+   MP3s in a folder per show) as the safe library, labeled as WIT-FM's own
+   generated music. See what it will add first:
 
    ```bash
-   sudo -u ubuntu bash -c 'cd ~/witfm && python3 tools/pull_music.py local <music folder> --source safe --license generated --kind generated --credit "Made for WIT-FM" --no-spectral'
+   sudo -u ubuntu -H bash -c 'cd /home/ubuntu/witfm && python3 tools/pull_music.py local /home/ubuntu/Witradio/output/music_bumpers --source safe --license generated --kind generated --credit "Made for WIT-FM" --no-spectral --dry-run'
+   ```
+
+   Then run it without `--dry-run`. It makes a FLAC air copy of each song
+   and measures its loudness, a few seconds a song. Running it again only
+   adds new songs.
+
+   Check that Icecast takes enough sources: the new station sends two
+   (`/stream` and `/lossless`), so `<sources>` must be at least 2 more than
+   the other mounts in use, not counting the old `/stream`:
+
+   ```bash
+   grep "<sources>" /home/ubuntu/Witradio/config/icecast.xml
    ```
 
 4. Add the station's settings to the environment file the old stream already

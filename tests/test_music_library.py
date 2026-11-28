@@ -33,6 +33,18 @@ def make_flac(path: Path, seconds: float = 3.0, rate: int = 48000, fmt: str = "s
     return path
 
 
+def make_mp3(path: Path, seconds: float = 3.0, tags: dict | None = None) -> Path:
+    """The old station's music is MP3 (output/music_bumpers/<show>/*.mp3)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    args = ["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
+            "-i", f"anoisesrc=color=pink:amplitude=0.25:sample_rate=44100:duration={seconds}",
+            "-ac", "2", "-c:a", "libmp3lame", "-b:a", "192k"]
+    for key, value in (tags or {}).items():
+        args += ["-metadata", f"{key}={value}"]
+    subprocess.run(args + [str(path)], check=True)
+    return path
+
+
 class FakeArchive(http.server.ThreadingHTTPServer):
     """Serves /metadata/<item> and /download/<item>/<name>, with Range support."""
 
@@ -253,8 +265,72 @@ class FetchTests(unittest.TestCase):
         self.assertEqual(air.suffix, ".flac")
         self.assertEqual(list(self.library.rglob("*.part")), [])
 
+    def run_safe_import(self, folder: Path, db: Path) -> int:
+        # The command from docs/live-setup.md, section 6.8.
+        return ml.main(["--db", str(db), "--library", str(self.library), "local", str(folder),
+                        "--source", "safe", "--license", "generated", "--kind", "generated",
+                        "--credit", "Made for WIT-FM", "--no-spectral", "--jobs", "1"])
+
+    def test_old_station_mp3s_become_the_safe_library(self):
+        root = Path(self.tmp.name)
+        folder = root / "music_bumpers"
+        make_mp3(folder / "day_shift" / "day_shift_positive_112_forward_motion_003.mp3")
+        confident = make_mp3(folder / "day_shift" / "day_shift_hip_hop_confident_99_concrete_groove_014.mp3")
+        confident.with_suffix(".json").write_text(json.dumps({"display_name": "Confident Hip Hop"}))
+        make_flac(folder / "night_shift" / "night.flac", rate=44100, fmt="s16", tags={"title": "Night Drive"})
+        (folder / "day_shift" / "._day_shift_positive_112_forward_motion_003.mp3").write_bytes(b"\0" * 64)
+        db = root / "catalog.db"
+        self.assertEqual(self.run_safe_import(folder, db), 0)
+        with Catalog(db) as catalog:
+            works = {w.title: w for w in catalog.works(status=None)}
+            self.assertEqual(set(works), {"Forward Motion", "Confident Hip Hop", "Night Drive"})
+            for work in works.values():
+                self.assertEqual((work.kind, work.status, work.credit_line),
+                                 ("generated", "active", "Made for WIT-FM"))
+                self.assertTrue(catalog.is_airable(work))
+                (air,) = work.files
+                self.assertTrue(Path(air.path).is_relative_to(self.library / "air" / "safe"))
+                self.assertEqual(Path(air.path).suffix, ".flac")
+            # An MP3 becomes a FLAC air copy, but the station never calls it lossless.
+            self.assertFalse(works["Forward Motion"].files[0].lossless)
+            self.assertFalse(works["Confident Hip Hop"].files[0].lossless)
+            self.assertTrue(works["Night Drive"].files[0].lossless)
+        # Running it again adds nothing.
+        self.assertEqual(self.run_safe_import(folder, db), 0)
+        with Catalog(db) as catalog:
+            self.assertEqual(len(catalog.works(status=None)), 3)
+
+    def test_unreadable_file_is_reported_and_the_import_goes_on(self):
+        root = Path(self.tmp.name)
+        folder = root / "music_bumpers"
+        make_mp3(folder / "day_shift_positive_112_forward_motion_003.mp3")
+        (folder / "day_shift_positive_120_broken_take_001.mp3").write_bytes(b"not audio" * 100)
+        db = root / "catalog.db"
+        self.assertEqual(self.run_safe_import(folder, db), 1)
+        with Catalog(db) as catalog:
+            self.assertEqual([w.title for w in catalog.works(status=None)], ["Forward Motion"])
+        import yaml
+
+        report = yaml.safe_load((self.library / "reports" / "safe.yaml").read_text())
+        statuses = {row["title"]: row["status"] for row in report["works"]}
+        self.assertEqual(statuses, {"Forward Motion": "active", "Broken Take": "failed"})
+
+    def test_classical_folders_take_lossless_files_only(self):
+        folder = Path(self.tmp.name) / "rips"
+        make_flac(folder / "a.flac", rate=44100, fmt="s16")
+        make_mp3(folder / "b.mp3")
+        self.assertEqual([t.name for t in ml.tracks_from_folder(folder)], ["a.flac"])
+        self.assertEqual([t.name for t in ml.tracks_from_folder(folder, generated=True)], ["a.flac", "b.mp3"])
+
 
 class GroupingTests(unittest.TestCase):
+    def test_titles_from_the_old_station_file_names(self):
+        self.assertEqual(ml.title_from_stem("day_shift_hip_hop_confident_99_concrete_groove_014"),
+                         "Concrete Groove")
+        self.assertEqual(ml.title_from_stem("day_shift_positive_112_forward_motion_003"), "Forward Motion")
+        self.assertEqual(ml.title_from_stem("Night Drive"), "Night Drive")
+        self.assertEqual(ml.title_from_stem("late_night_mix"), "late night mix")
+
     def test_folder_grouping_reads_musopen_title_tags(self):
         src = ml.Source(name="mk", license="public_domain", credit="{performer} via Musopen", grouping="folder")
         tracks = [
