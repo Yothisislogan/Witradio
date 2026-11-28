@@ -54,7 +54,9 @@ branch) doesn't fix that: **changing it on the server does**.
    instead.
 
 5. Restart Icecast, then the stream. A restart drops listeners for a few
-   seconds, so pick a quiet moment.
+   seconds, so pick a quiet moment. On the Hetzner server these are the
+   `icecast-witfm` and `witfm` services (section 3.1), not the commands
+   below.
 
    ```bash
    sudo systemctl restart icecast2
@@ -141,6 +143,24 @@ this branch's password handling.
 
 Write down what you find next to each row. That record is the Phase 0
 baseline.
+
+### 3.1 What actually runs on the Hetzner server (checked November 28)
+
+Not what the repository describes. None of the stream chain below is in git:
+
+| Piece | What runs | Notes |
+|---|---|---|
+| Icecast | `icecast-witfm.service`, as user `icecast2`, with `/home/ubuntu/Witradio/config/icecast.xml` | Ubuntu's stock `icecast2` service (`/etc/icecast2/icecast.xml`) is installed but isn't what serves the station |
+| `/stream` | `witfm.service` ("WIT-FM Playlist Runner"), as `ubuntu`: `.venv/bin/python3 playlist_runner.py` | The script runs `ffmpeg -re -f concat -i /tmp/wit_playlist.txt`, MP3 128 kbps to `/stream`. Not `feeder.py` or ezstream, and not `writ` |
+| Source password | `/etc/witfm/stream.env` (root only), loaded by the drop-in `/etc/systemd/system/witfm.service.d/password.conf` | Rotated November 28. `playlist_runner.py` reads `WRIT_SOURCE_PASSWORD`; it used to have the password typed in |
+| Other services | `witfm-nowplaying`, `witfm-streamimage`, `witfm-vote`, `witfm-twitch`, `witfm-youtube`, `wit-chat-relay`, `witforms`, `wit` (WIT Insurance Study App) | `witfm-twitch` and `witfm-youtube` were stuck in "activating" |
+| `uv` | Installed for root only (`/root/.local/bin/uv`) | `writ` needs it, so `writ` can't run as `ubuntu` |
+
+On this server, restarting after a password change means
+`systemctl restart icecast-witfm`, then `systemctl restart witfm`. Commit
+`playlist_runner.py` with the Phase 0 snapshot (section 2). It holds no
+password now. Copy the unit files into the repository too, so the old
+station can be rebuilt.
 
 ## 4. Problems found in the live chain
 
