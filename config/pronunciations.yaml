@@ -4,6 +4,7 @@
 # Whole words only; the longest match wins. Composers first.
 
 global:
+  WIT-FM: Wit eff-em  # the station: "wit" as in the word, like its host
   Dvořák: DVOR-zhahk
   Dvorak: DVOR-zhahk
   Saint-Saëns: san-SAHNS

@@ -14,7 +14,9 @@ Each cycle:
    Monster Mix for classical and Stacks slots that haven't unlocked yet. The
    shows with the shortest lead go first, so a long render never holds up
    The Tape;
-4. push the finished audio to the server.
+4. make the station glue: IDs over each show's sonic logo, and the handoffs
+   for the boundaries coming up (mac/produce_glue.py);
+5. push the finished audio to the server.
 
     python3 mac/producer_daemon.py once
     python3 mac/producer_daemon.py loop --interval 300
@@ -37,6 +39,7 @@ from typing import Sequence
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from buffer_sync import Sync, SyncError  # noqa: E402
 from produce_classical import ClassicalLinks  # noqa: E402
+from produce_glue import GlueProducer  # noqa: E402
 from produce_bedtime import BedtimeProducer  # noqa: E402
 from produce_market import MarketProducer  # noqa: E402
 from produce_miles import MilesProducer  # noqa: E402
@@ -55,6 +58,7 @@ class Daemon:
     def __init__(self, ctx: Context, sync: Sync | None = None):
         self.ctx, self.sync = ctx, sync
         self.planned = {name: cls(ctx) for name, cls in PLANNED.items()}
+        self.glue = GlueProducer(ctx)
         self.producers = {name: cls(ctx) for name, cls in PRODUCERS.items()}
 
     def unlocked(self) -> dict[str, bool]:
@@ -99,6 +103,7 @@ class Daemon:
                 due.append((producer.lead_hours, target.start, target, producer))
         due.sort(key=lambda d: (d[0], d[1]))  # shortest lead first
         results += self._run([d for d in due if d[0] <= self.URGENT_HOURS], now)
+        results += self._glue(now)
         results += self._planned(self.ctx.schedule.localize(now))
         results += self._run([d for d in due if d[0] > self.URGENT_HOURS], now)
         if self.sync:
@@ -119,6 +124,19 @@ class Daemon:
                 self.ctx.log(f"{target.show_id} {target.slot}: {result.status} "
                              f"{len(result.segments)} new" + (f"; {result.problems[0]}" if result.problems else ""))
             results.append(result)
+        return results
+
+    def _glue(self, now: datetime) -> list[Result]:
+        """Station IDs (remade only when their lines change) and the handoffs coming up."""
+        try:
+            results = self.glue.produce_due(now)
+        except Exception as exc:  # glue is never worth stopping the shows for
+            self.ctx.log(f"station glue failed: {exc!r}")
+            return []
+        for result in results:
+            if result.segments or result.status != "done":
+                self.ctx.log(f"glue {result.show_id} {result.slot}: {result.status} {len(result.segments)} new"
+                             + (f"; {result.problems[0]}" if result.problems else ""))
         return results
 
     def _planned(self, aware: datetime) -> list[Result]:

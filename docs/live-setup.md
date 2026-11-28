@@ -543,6 +543,66 @@ download flags don't track copyright: the script's year check does.
 
 Approved items go on air through The Stacks (section 7.6).
 
+### 6.7 Nightly backups
+
+The development plan, risk 8: "Back up the catalog, the cleared library and
+the voice reference clips nightly, off the Halo. A lost reference clip
+means a host's voice changes." `mac/backup.py` does it on both machines;
+`config/backup.yaml` lists what each one keeps:
+
+| Machine | What's backed up |
+|---|---|
+| Halo | Voice reference clips and Logan's recorded cues; private Office Hours material and the licensed sign-offs; the review queue, its log and encores; Ying & Yang's receipts; the Miles track cache if there's room |
+| Server | The catalog (licenses, airplay audit, permissions log); the cleared library; the Miles Club, Ask the Professor, the air log and listener counts |
+
+Each night is a dated folder at the destination. Files that haven't
+changed are hard links to the night before, so every night looks complete
+but costs only what changed. Databases are copied with SQLite's own backup,
+so one in use is never copied half-written. It keeps the last seven nights
+plus the newest backup of each of the eight weeks before. Only rsync and ssh
+are needed at either end, so a plain storage box works.
+
+1. Choose a destination for each machine, so neither holds the only copy of
+   its own data. The Halo can back up to the server over Tailscale. The
+   server can back up to a Hetzner Storage Box (rsync over SSH on port 23)
+   or to the Halo. Give each machine an SSH key for its destination.
+2. Set the destination in the env file from section 1, so cron sees it too:
+
+   ```bash
+   echo "export WRIT_BACKUP_DEST='witfm@<hetzner-tailscale-name>:/home/witfm/backups'" >> ~/.config/witradio/env
+   ```
+
+   For a Storage Box, also add `export WRIT_BACKUP_SSH='-p 23 -i ~/.ssh/witfm_backup'`.
+3. Run it once by hand, then from cron at night (Halo at 3:15, server at
+   3:45, for example):
+
+   ```bash
+   python3 mac/backup.py run --role halo
+   ```
+
+   ```bash
+   15 3 * * * cd ~/Witradio && . ~/.config/witradio/env && python3 mac/backup.py run --role halo >> ~/witradio-backup.log 2>&1
+   ```
+
+A failed night sends an email alert, and the next good one clears it. On
+the server, set `WRIT_BACKUP_DEST` for the playout monitor too: it checks
+hourly that both roles have a backup from last night and alerts when one
+doesn't (`WRIT_BACKUP_CHECK_ROLES`, default `halo,server`).
+
+To get something back, restore it to a new folder, look, then move what you
+need into place:
+
+```bash
+python3 mac/backup.py list --role halo
+```
+
+```bash
+python3 mac/backup.py restore voices --role halo --to ~/restore-voices
+```
+
+Secrets (`~/.config/witradio/env`, SSH keys, API keys) aren't in these
+backups. Keep them in a password manager.
+
 ## 7. The Halo: writing and voicing the shows
 
 All the AI runs locally on the Halo: the script model, the voices and the
@@ -586,6 +646,7 @@ due, and pushes the audio:
 | Miles with Logan | 20 h ahead, one session per cycle | Tempo-locked sessions with Logan's cues (section 7.7) |
 | Office Hours | Drafted 30 h ahead; voiced once approved | Signed class material, a review queue, encores (section 7.8) |
 | Bedtime Stories | 24 h ahead, a few files per cycle | Both seatings, from the story library (section 7.9) |
+| Station IDs and handoffs | IDs once; handoffs 20 h ahead | The sonic logo, the station voice, the hosts' handoffs (section 7.10) |
 
 Shows made close to air (The Market, Ying & Yang) run first in every
 cycle, so a long Miles or Stacks render never holds up The Tape. The Stacks
@@ -907,6 +968,44 @@ whole reading as one continuous bed across its files, with rain, wind or
 fire where a story calls for it. The show sits at -20 LUFS, quieter than
 daytime, with a limiter holding every peak under -3 dBFS
 (`config/bedtime.yaml`).
+
+### 7.10 Station glue: the sonic logo, IDs and handoffs
+
+**The sonic logo.** One three-note motif (G, up to D, down to B), played the
+bible's way for each host. Steve gets a scratchy 78, the Count a pipe
+organ, Wit synths, Ying & Yang air horns, Dottie a ticker bell, Logan a
+stopwatch beep, Professor Ex a school bell and Hushworth a music box. It's
+all synthesized in `mac/sonic_logo.py`, so there are no samples to license.
+Office Hours opens with its school-bell version. Render them all to listen:
+
+```bash
+python3 mac/sonic_logo.py --out ~/logos
+```
+
+**Station IDs.** The station voice (`config/voices.yaml`: station) reads
+each line in `config/station_glue.yaml` after the show's version of the
+logo. The playout plays IDs between classical works and when it has nothing
+else to play, using the show's own version if there is one. The bible's
+sample ID, "WIT-FM. Old records, new music, and hosts who aren't
+technically people.", tells listeners the hosts are AI. It's your call, so
+it stays out of the rotation until you set `approved: true` under
+`disclosure`. Changing the lines remakes every ID on the next cycle.
+
+**Handoffs.** The bible's twelve handoffs, from the Count fleeing the
+sunrise to the Count claiming he knew tonight's author, are in
+`config/station_glue.yaml` by show pair. Each weekend pairing reuses the
+weekday bit (any Miles show into Monster Mix is Logan handing Wit the aux
+cord). The Halo writes and voices each one up to 20 hours ahead, from the
+show names, tonight's story and, at 5 PM, the day's closes. Only providers
+cleared for air count, so that one waits until 30 minutes before. A script
+that fails the fact check uses the plain lines in the config.
+
+The playout plays a handoff in the outgoing show's last minute. Classical
+plans stop starting works that would run into it, and Miles and Bedtime end
+their slots a minute early to leave room. If a show runs over, the handoff
+still plays within 90 seconds of the boundary. It's skipped when either
+show isn't really on air: a classical block still locked behind Monster
+Mix, or a show with nothing in the buffer.
 
 ## 8. Decisions due by the end of Phase 0
 

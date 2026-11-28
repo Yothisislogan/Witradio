@@ -369,10 +369,13 @@ class MilesProducer(Producer):
     # ── what to make ──
 
     def sessions_for(self, airing: Airing) -> list[ms.Session]:
+        from produce_glue import reserve_for
+
         day = airing.start.date().toordinal()
         menu = list(airing.params.get("sessions") or ["walk_it_out"])
+        room = airing.seconds - reserve_for(self.ctx.schedule, airing.show_id, airing.end)  # the handoff's minute
         sessions = []
-        for k, (sid, minutes) in enumerate(ms.fill(menu, airing.seconds / 60, day)):
+        for k, (sid, minutes) in enumerate(ms.fill(menu, room / 60, day)):
             rng = random.Random(f"{airing.show_id}{airing.slot}{k}")
             route = self.route_for(day) if sid == "route_of_the_day" else None
             sessions.append(ms.build(sid, rng=rng, minutes=minutes, route=route))

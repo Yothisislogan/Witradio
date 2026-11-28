@@ -15,6 +15,9 @@ problem, and it keeps the listener log the schedule will be tuned with:
               (when WRIT_LLM_BASE_URL is set on this host)
 - listeners:  Icecast listener counts per mount and show, kept in
               <runtime>/playout/listeners.db
+- backups:    each role's newest backup is from last night or later
+              (hourly, when WRIT_BACKUP_DEST is set on this host;
+              WRIT_BACKUP_CHECK_ROLES picks the roles, default halo,server)
 
     python3 mac/playout_monitor.py once          one pass, prints a report
     python3 mac/playout_monitor.py loop          every 60 s (writ runs this)
@@ -172,9 +175,39 @@ class Monitor:
             report["halo"] = halo
             self._flag("halo", not halo, "the Halo's LLM endpoint is not answering", "the Halo answers again", report)
 
+        backups = self.backups(now)
+        if backups is not None:
+            report["backups"] = backups
+            stale = [role for role, night in backups.items() if night is None]
+            self._flag("backups", bool(stale), f"no backup from last night for: {', '.join(stale)}",
+                       "backups are current again", report)
+
         if sources is not None:
             self.log_listeners(now, live, (playing or {}).get("show_id", ""))
         return report
+
+    def backups(self, now: datetime) -> dict[str, str | None] | None:
+        """Each role's newest complete backup (None when it's stale), checked at most hourly."""
+        if not os.environ.get("WRIT_BACKUP_DEST"):
+            return None
+        cache = self.state_dir / ".backup_check.json"
+        try:
+            cached = json.loads(cache.read_text())
+            if now - datetime.fromisoformat(cached["at"]) < timedelta(hours=1):
+                return cached["roles"]
+        except (OSError, ValueError, KeyError):
+            pass
+        import backup
+
+        roles = [r.strip() for r in os.environ.get("WRIT_BACKUP_CHECK_ROLES", "halo,server").split(",") if r.strip()]
+        try:
+            found = backup.freshness(backup.Destination.from_env(), roles, today=now.date())
+        except backup.BackupError as exc:
+            found = {role: None for role in roles}
+            print(f"backup check failed: {exc}", file=sys.stderr)
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        cache.write_text(json.dumps({"at": now.isoformat(), "roles": found}))
+        return found
 
     def _flag(self, key: str, bad: bool, message: str, cleared: str, report: dict) -> None:
         if bad:

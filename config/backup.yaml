@@ -1,0 +1,50 @@
+# Nightly backups (development plan, risk 8: "Back up the catalog, the
+# cleared library and the voice reference clips nightly, off the Halo. A lost
+# reference clip means a host's voice changes.")
+#
+# Each machine backs up its own sets to WRIT_BACKUP_DEST: a folder, or
+# user@host:/path over SSH (WRIT_BACKUP_SSH adds ssh options, e.g. "-p 23 -i
+# ~/.ssh/witfm_backup" for a Hetzner Storage Box). The Halo's can go to the
+# playout server, and the server's to a storage box or the Halo, so neither
+# machine holds the only copy of its own data.
+#
+#   python3 mac/backup.py run --role halo       nightly, from cron
+#   python3 mac/backup.py list --role halo
+#   python3 mac/backup.py restore voices --role halo --to ~/restore-voices
+#   python3 mac/backup.py check
+#
+# Paths take {voices}, {office_hours}, {runtime}, {library}, {catalog},
+# {home} and {output} from the station. SQLite databases are copied with
+# SQLite's own backup, never as live files.
+
+keep:
+  daily: 7  # the last seven nights
+  weekly: 8  # and the newest backup of each of the eight weeks before that
+
+roles:
+  halo:
+    voices:
+      why: "host reference clips and Logan's recorded cues; lose one and that voice changes"
+      paths: ["{voices}"]
+    office_hours:
+      why: "private class material and the licensed reviewer's sign-offs"
+      paths: ["{office_hours}"]
+    producer_state:
+      why: "the Office Hours review queue, its log and encores; Ying & Yang's receipts; Miles reports"
+      paths: ["{runtime}/producers"]
+      exclude: ["work/", "miles/tracks/", "miles/voice/"]
+    miles_tracks:
+      why: "tempo-locked Miles tracks: costly to remake, but they can be remade"
+      paths: ["{runtime}/producers/miles/tracks"]
+      optional: true
+  server:
+    catalog:
+      why: "licenses, the airplay audit, the permissions log and dispute notes"
+      paths: ["{catalog}"]
+    library:
+      why: "the cleared music: masters, air copies and intake reports"
+      paths: ["{library}"]
+    listeners:
+      why: "the Miles Club, Ask the Professor, the air log and listener counts"
+      paths: ["{runtime}/miles_club.db", "{runtime}/ask_the_professor.db", "{runtime}/playout"]
+      optional: true

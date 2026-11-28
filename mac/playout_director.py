@@ -54,6 +54,7 @@ from schedule import ProgramBlock, StationSchedule, load_schedule, slot_key  # n
 AUDIO_EXTENSIONS = {".flac", ".wav", ".mp3", ".ogg", ".opus", ".m4a", ".aif", ".aiff"}
 LATE_WINDOW = timedelta(minutes=10)  # joining a block this late still starts at its top
 POST_SLACK = 60.0  # a work may overrun the next post by at most this many seconds
+HANDOFF_LATE = 90.0  # after an overrun, a handoff may still play this long into the next show
 PLANNED_PROGRAMS = ("classical", "stacks")  # shows the server plans from the catalog
 SAFE_REPEAT_HOURS = 6.0
 SERVED_KEEP = 40
@@ -196,6 +197,9 @@ class Director:
         block = self.schedule.program_block_at(cursor)
         show = self.schedule.shows[block.show_id]
         context = {"show_id": block.show_id, "show_title": block.title, "host": show.host}
+        handoff = self._handoff_now(block, cursor, state)
+        if handoff is not None:
+            return handoff
         if show.program in PLANNED_PROGRAMS:
             fallback = self._unlocked_fallback(show)
             if fallback is None:
@@ -207,15 +211,72 @@ class Director:
             else:
                 context = {"show_id": fallback, "show_title": self.schedule.shows[fallback].name,
                            "host": self.schedule.shows[fallback].host}
+        room = self._seconds_to(block, cursor, state)
+        fit = room if self._pending_handoff(block, state) else None  # keep the handoff's minute clear
         return (
             self._from_buffer(block, cursor, state, context)
-            or self._from_safe(block, cursor, state, context)
+            or self._from_safe(block, cursor, state, context, fit_seconds=fit)
             or self._station_id(state, context)
-            or self._roomtone(min(30.0, max(1.0, self._seconds_to(block, cursor))), context)
+            or self._roomtone(min(30.0, max(1.0, room)), context)
         )
 
-    def _seconds_to(self, block: ProgramBlock, cursor: datetime) -> float:
-        return (self.schedule.localize(block.end) - cursor).total_seconds()
+    def _post(self, block: ProgramBlock, state: dict | None = None) -> datetime:
+        """When the block's own program has to end: its end, less the handoff's minute if one is coming."""
+        end = self.schedule.localize(block.end)
+        pending = self._pending_handoff(block, state)
+        return end - timedelta(seconds=pending[2]) if pending else end
+
+    def _seconds_to(self, block: ProgramBlock, cursor: datetime, state: dict | None = None) -> float:
+        return (self._post(block, state) - cursor).total_seconds()
+
+    # ── handoffs ──
+
+    def _on_air(self, block: ProgramBlock) -> bool:
+        """Is this block's own show really airing (not locked behind a fallback, not missing)?"""
+        show = self.schedule.shows[block.show_id]
+        if show.program in PLANNED_PROGRAMS:
+            return self._unlocked_fallback(show) is None
+        folder = self.buffer / block.show_id / slot_key(block.start)
+        return folder.is_dir() and any(p.suffix.lower() in AUDIO_EXTENSIONS and not p.name.startswith(".")
+                                       for p in folder.iterdir())
+
+    def _pending_handoff(self, block: ProgramBlock, state: dict | None) -> tuple[Path, dict, float] | None:
+        """The handoff at the end of this block, if the Halo made one, both shows are on air, and it hasn't played."""
+        if state is None:
+            return None
+        key = slot_key(block.end)
+        path = self.buffer / "handoffs" / f"{key}.flac"
+        if key in state.get("handoffs_played", []) or not path.exists():
+            return None
+        meta = self._sidecar(path)
+        following = self.schedule.program_block_at(self.schedule.localize(block.end))
+        if meta.get("from") != block.show_id or meta.get("to") != following.show_id:
+            return None
+        if not (self._on_air(block) and self._on_air(following)):
+            return None
+        return path, meta, self._duration(str(path))
+
+    def _handoff_now(self, block: ProgramBlock, cursor: datetime, state: dict) -> Item | None:
+        """In a show's last minute, or just after an overrun pushed past it: the two hosts' handoff."""
+        pending = self._pending_handoff(block, state)
+        if pending and cursor >= self.schedule.localize(block.end) - timedelta(seconds=pending[2] + 1.0):
+            return self._handoff_item(block, pending, state)
+        start = self.schedule.localize(block.start)
+        if 0 <= (cursor - start).total_seconds() <= HANDOFF_LATE:
+            previous = self.schedule.program_block_at(start - timedelta(seconds=1))
+            pending = self._pending_handoff(previous, state)
+            if pending:
+                return self._handoff_item(previous, pending, state)
+        return None
+
+    def _handoff_item(self, block: ProgramBlock, pending: tuple[Path, dict, float], state: dict) -> Item:
+        path, meta, seconds = pending
+        key = slot_key(block.end)
+        state["handoffs_played"] = (state.get("handoffs_played", []) + [key])[-30:]
+        return Item(kind="handoff", path=str(path), seconds=seconds, title=meta.get("title") or self.station.call_sign,
+                    artist=meta.get("artist", ""), license=meta.get("license", "generated"),
+                    entry_id=f"handoff:{key}", role="handoff", show_id=block.show_id, show_title=block.title,
+                    host=self.schedule.shows[block.show_id].host)
 
     def _unlocked_fallback(self, show) -> str | None:
         """None if a planned show (classical, The Stacks) may run; else the show that runs instead."""
@@ -314,7 +375,7 @@ class Director:
             return None
         plan_id = plan["plan_id"]
         entries = plan["entries"]
-        block_end = self.schedule.localize(block.end)
+        block_end = self._post(block, state)  # the handoff's minute, if any, is off limits
         if state.get("plan_id") != plan_id:
             state["plan_id"] = plan_id
             state["file_index"] = 0
@@ -404,7 +465,7 @@ class Director:
 
     def _filler(self, block: ProgramBlock, cursor: datetime, state: dict, context: dict) -> Item:
         """The plan ran short: a shelf piece that fits before the post, or room tone."""
-        remaining = self._seconds_to(block, cursor)
+        remaining = self._seconds_to(block, cursor, state)
         if remaining <= 30:
             return self._roomtone(max(1.0, remaining), context)
         catalog = self.catalog()
@@ -473,9 +534,17 @@ class Director:
                     work_id=info.get("work_id"), entry_id=f"safe:{path.name}:{_iso(cursor)}", role="safe", **context)
 
     def _station_id(self, state: dict, context: dict) -> Item | None:
-        if not self.ids_dir.is_dir():
-            return None
-        files = [p for p in sorted(self.ids_dir.iterdir()) if p.suffix.lower() in AUDIO_EXTENSIONS]
+        """An ID with this show's sonic logo if there is one (made on the Halo), else a station-wide one."""
+        show_id = context.get("show_id") or ""
+        files: list[Path] = []
+        for folder in (self.ids_dir / show_id, self.buffer / "ids" / show_id, self.ids_dir,
+                       self.buffer / "ids" / "station"):
+            if show_id or folder != self.buffer / "ids":
+                if folder.is_dir():
+                    files = [p for p in sorted(folder.iterdir()) if p.is_file() and not p.name.startswith(".")
+                             and p.suffix.lower() in AUDIO_EXTENSIONS]
+            if files:
+                break
         if not files:
             return None
         turn = state.get("id_turn", 0) % len(files)

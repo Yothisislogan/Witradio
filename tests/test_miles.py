@@ -396,7 +396,8 @@ class MilesProducerTests(unittest.TestCase):
         airing = next(a for a in __import__("producers").upcoming_airings(self.ctx.schedule, datetime(2026, 11, 20, 4, 0), 3)
                       if a.show_id == "miles_dawn")
         sessions = self.producer.sessions_for(airing)
-        self.assertAlmostEqual(sum(s.seconds for s in sessions), airing.seconds, delta=1)
+        # The sessions fill the airing, less the last minute: Logan hands over to Wit at 7 (config/station_glue.yaml).
+        self.assertAlmostEqual(sum(s.seconds for s in sessions), airing.seconds - 60, delta=1)
         self.assertEqual(sessions, self.producer.sessions_for(airing))  # the same every time
         route = next((s for s in sessions if s.id == "route_of_the_day"), None)
         if route is not None:
@@ -422,6 +423,8 @@ class DaemonOrderTests(unittest.TestCase):
                           rehearsal_dir=root / "rehearsal", work_dir=root / "work", state_dir=root / "state",
                           log=lambda m: None)
             daemon = Daemon(ctx)
+            glue_calls = []
+            daemon.glue.produce_due = lambda now=None: glue_calls.append(now) or []
             patches = [patch.object(type(p), "produce", recorder(name)) for name, p in daemon.producers.items()]
             for patcher in patches:
                 patcher.start()
@@ -435,6 +438,7 @@ class DaemonOrderTests(unittest.TestCase):
         self.assertIn(("miles", "miles_dawn"), order)
         self.assertLess(names.index("market"), names.index("miles"))
         self.assertLess(names.index("ying_yang"), names.index("monster_mix"))
+        self.assertEqual(len(glue_calls), 1)  # the station glue runs every cycle
 
 
 class MilesClubTests(unittest.TestCase):

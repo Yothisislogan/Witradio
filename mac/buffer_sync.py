@@ -117,7 +117,17 @@ def prune(buffer: Path, days: float, now: datetime | None = None) -> list[Path]:
     if not buffer.is_dir():
         return removed
     for show in buffer.iterdir():
-        if not show.is_dir() or show.name in ("plans", "talk"):
+        if not show.is_dir() or show.name in ("plans", "talk", "ids"):  # station IDs stay
+            continue
+        if show.name == "handoffs":  # one file per boundary, named by the next show's slot
+            for item in show.iterdir():
+                try:
+                    aired = parse_slot_key(item.name.split(".")[0])
+                except ValueError:
+                    continue
+                if aired < horizon:
+                    item.unlink(missing_ok=True)
+                    removed.append(item)
             continue
         for slot in show.iterdir():
             try:

@@ -285,6 +285,8 @@ The listener daemon polls for new messages every 30 seconds and generates spoken
 ├── config/bedtime.yaml         # Bedtime Stories: the seatings, loudness, score
 ├── config/bedtime_authors.yaml # What Hushworth may say about each author
 ├── tools/pull_stories.py       # Public-domain stories into the story library
+├── config/station_glue.yaml    # Station IDs and the hosts' handoffs
+├── config/backup.yaml          # What each machine backs up nightly
 ├── mac/
 │   ├── station_config.py        # Station config resolver and env exporter
 │   ├── playout_director.py     # wit-next: decides each item for Liquidsoap
@@ -314,6 +316,9 @@ The listener daemon polls for new messages every 30 seconds and generates spoken
 │   ├── ask_professor.py        # Listener questions, answered by a reviewer
 │   ├── produce_bedtime.py      # Bedtime Stories: both seatings, every voice, soft score
 │   ├── story_library.py        # Gutenberg intake, the publication gate, chapters
+│   ├── produce_glue.py         # Station IDs and handoffs, made on the Halo
+│   ├── sonic_logo.py           # The three-note motif, one version per host
+│   ├── backup.py               # Nightly snapshots off each machine, restore, check
 │   ├── drift.py                # The Drift: one change per track
 │   ├── script_writer.py        # Host brief + facts -> JSON voice script
 │   ├── fact_check.py           # Every number and name must be in the facts

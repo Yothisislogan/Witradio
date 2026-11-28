@@ -1,0 +1,128 @@
+# Station glue (show bible: "Station glue: imaging, handoffs, crossovers").
+#
+# IDs: one station voice across every show (config/voices.yaml: station),
+# over the show's own version of the three-note sonic logo
+# (mac/sonic_logo.py). The playout plays them between classical works and
+# when it has nothing else; {show} becomes the show's name.
+#
+# Handoffs: the last minute of each show, two hosts passing the station
+# along. The Halo writes and voices each one ahead of air; the playout plays
+# it in the outgoing show's last minute, and only when both shows are really
+# on air (a locked classical block or an unaired show skips it). Producers
+# that fill to the end of their slot leave this much room for it:
+handoff_seconds: 60
+
+ids:
+  lines:
+    - "This is WIT-FM."
+    - "WIT-FM. {show}."
+  # The bible's sample ID also tells listeners the hosts are AI, with a wink.
+  # It's Logan's call (Decisions for Logan: "AI disclosure"): set approved to
+  # true to add it to the rotation.
+  disclosure:
+    line: "WIT-FM. Old records, new music, and hosts who aren't technically people."
+    approved: false
+
+hosts:  # how each voice card is named in now-playing
+  count: "Count Ambrose Vale"
+  logan: "Logan"
+  wit: "Wit"
+  dottie: "Dottie Sterling"
+  steve: "Steve"
+  ying: "Ying"
+  yang: "Yang"
+  professor_ex: "Professor Ex"
+  hushworth: "Sir Reginald Hushworth"
+
+# from / to: show ids (config/wit_next_schedule.yaml), so one bit covers
+# every day the pair meets. facts: extra facts the bit can use
+# (market_closes, early_story, late_story). fallback: plain lines used when
+# a script can't pass the fact check.
+handoffs:
+  - from: [nocturne]
+    to: [miles_dawn, miles_long_slow_saturday, miles_recovery_sunday]
+    speakers: [count, logan]
+    bit: "The Count flees the sunrise in a hurry. Logan comes in and finds he left his cape on the treadmill again."
+    fallback:
+      - [count, "The sky is turning a color I find disagreeable. Until tonight."]
+      - [logan, "He left his cape on the treadmill again. Morning. Shoes on? Let's go."]
+  - from: [miles_dawn, miles_long_slow_saturday, miles_recovery_sunday]
+    to: [monster_mix]
+    speakers: [logan, wit]
+    bit: "Logan hands over the aux cord. Wit is out of breath from \"warming up\"."
+    fallback:
+      - [logan, "That's the miles. Here's the aux cord."]
+      - [wit, "Thanks. I was warming up. Very hard. Okay, Monster Mix."]
+  - from: [monster_mix]
+    to: [market_opening_bell]
+    speakers: [wit, dottie]
+    bit: "Wit asks whether monsters can buy stocks. Dottie says \"not on margin.\""
+    fallback:
+      - [wit, "Dottie, can monsters buy stocks?"]
+      - [dottie, "Not on margin. Let's read the tape."]
+  - from: [market_opening_bell]
+    to: [classical_day_shift]
+    speakers: [dottie]
+    bit: "Dottie hands over to the Count's recorded Day Shift: \"His Lordship left a tape. Do not open the blinds.\""
+    fallback:
+      - [dottie, "His Lordship left a tape. Do not open the blinds."]
+  - from: [the_stacks, stacks_crate_dig]
+    to: [classical_day_shift, saturday_matinee]
+    speakers: [steve]
+    bit: "Steve shelves his last record and dims the lights for the Count's tape."
+    fallback:
+      - [steve, "Last record back on the shelf. Lights down for the Count's tape. Return your books on time."]
+  - from: [classical_day_shift]
+    to: [market_closing_tape]
+    speakers: [dottie]
+    bit: "Dottie reads the note the Count left taped to the console."
+    fallback:
+      - [dottie, "There's a note from the Count taped to the console. It says, do not touch the organ. Noted."]
+  - from: [market_closing_tape]
+    to: [ying_yang]
+    speakers: [dottie, ying, yang]
+    bit: "Dottie reads them the closes; Ying and Yang argue, very politely and very loudly, about which number won."
+    facts: [market_closes]
+    fallback:
+      - [dottie, "That's the market. They're all yours."]
+      - [ying, "Thank you, Dottie. Honestly, the numbers were thrilling."]
+      - [yang, "Thrilling? Respectfully, they were fine. Ying and Yang starts now."]
+  - from: [ying_yang]
+    to: [office_hours]
+    speakers: [ying, yang, professor_ex]
+    bit: "The Professor asks them to lower their voices; they apologize at great length."
+    fallback:
+      - [professor_ex, "Gentlemen. Inside voices. Class starts in a moment."]
+      - [ying, "So sorry, Professor."]
+      - [yang, "Deeply, sincerely sorry. Enjoy class."]
+  - from: [monster_mix]
+    to: [bedtime_early]
+    speakers: [wit, hushworth]
+    bit: "Wit asks for a story. Hushworth agrees, but only if Wit lies down first."
+    facts: [early_story]
+    fallback:
+      - [wit, "Sir Reginald? Could we have a story?"]
+      - [hushworth, "Only if you lie down first. Lights low. Blanket up."]
+  - from: [bedtime_early]
+    to: [evening_concert]
+    speakers: [hushworth, count]
+    bit: "The children are asleep. The Count rises: \"Finally, the grown-ups.\""
+    fallback:
+      - [hushworth, "The little ones are asleep. Tread softly."]
+      - [count, "Finally, the grown-ups. Good evening."]
+  - from: [evening_concert]
+    to: [bedtime_late]
+    speakers: [count, hushworth]
+    bit: "The Count introduces tonight's late story and stays in the booth to listen."
+    facts: [late_story]
+    fallback:
+      - [count, "Sir Reginald has a story for you. I shall stay and listen."]
+      - [hushworth, "Thank you, my lord. Lock the door. No, the other door."]
+  - from: [bedtime_late]
+    to: [nocturne]
+    speakers: [hushworth, count]
+    bit: "The Count mentions, as if it were nothing, that he knew tonight's author."
+    facts: [late_story]
+    fallback:
+      - [hushworth, "Goodnight. Sleep well. Sir Reginald insists."]
+      - [count, "A fine story. I knew the author, you know. Good evening, night creatures."]

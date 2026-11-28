@@ -469,8 +469,11 @@ class OfficeHoursProducer(Producer):
 
 
 def sonic_logo(dest: Path) -> Path:
-    """A chalkboard tap and a school bell (show bible), made here unless WRIT_OFFICE_HOURS_LOGO is set."""
+    """Chalk on the board, then the station's three-note motif on a school bell (show bible), made here
+    unless WRIT_OFFICE_HOURS_LOGO is set."""
     import os
+
+    import sonic_logo as station_logo
 
     custom = os.environ.get("WRIT_OFFICE_HOURS_LOGO")
     if custom and Path(custom).exists():
@@ -478,20 +481,16 @@ def sonic_logo(dest: Path) -> Path:
     np = _np()
     rate = at.RATE
     rng = np.random.default_rng(7)
-    out = np.zeros(int(2.4 * rate), dtype=np.float32)
+    taps = np.zeros(int(0.45 * rate), dtype=np.float32)
     for start in (0.0, 0.18):  # two chalk taps
         n = int(0.05 * rate)
         tap = rng.standard_normal(n) * np.exp(-np.arange(n) / (0.008 * rate))
         tap = np.diff(np.concatenate([[0.0], tap]))  # brighten
         i = int(start * rate)
-        out[i:i + n] += (0.5 * tap / np.abs(tap).max()).astype(np.float32)
-    t = np.arange(int(1.8 * rate)) / rate
-    strike = 0.5 + 0.5 * np.sign(np.sin(2 * np.pi * 18 * t))  # an electric bell's hammer
-    bell = sum(g * np.sin(2 * np.pi * f * t) for f, g in ((1180, 1.0), (2360, 0.4), (3540, 0.2)))
-    bell = bell * (0.35 + 0.65 * strike) * np.minimum(1, (1.8 - t) / 0.3) * np.minimum(1, t / 0.01)
-    i = int(0.5 * rate)
-    out[i:i + len(t)] += (0.4 * bell / np.abs(bell).max()).astype(np.float32)
-    return _write_wav(dest, out, rate)
+        taps[i:i + n] += (0.5 * tap / np.abs(tap).max()).astype(np.float32)
+    chalk = _write_wav(dest.with_name(f"{dest.stem}-chalk.wav"), taps, rate)
+    bell = station_logo.render("school_bell", dest.with_name(f"{dest.stem}-bell.wav"))
+    return at.concat([chalk, bell], dest, [0, 0])
 
 
 def ticks(dest: Path, seconds: float) -> Path:

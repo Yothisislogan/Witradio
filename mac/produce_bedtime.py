@@ -262,7 +262,10 @@ class BedtimeProducer(Producer):
         else:
             order = ["cold_open"] + names + (["the_count"] if reading["meta"].get("count_calls_in") else []) + \
                     ["afterword", "quiet_bed"]
-        plan = {"id": f"{airing.show_id}_{airing.slot}", "seating": seating, "seconds": airing.seconds,
+        from produce_glue import reserve_for
+
+        room = airing.seconds - reserve_for(self.ctx.schedule, airing.show_id, airing.end)  # the handoff's minute
+        plan = {"id": f"{airing.show_id}_{airing.slot}", "seating": seating, "seconds": room,
                 "reading": {k: v for k, v in reading.items() if k != "paragraphs"}, "chunks": chunks,
                 "order": order, "elapsed": {}, "made": datetime.now().isoformat(timespec="seconds")}
         path.parent.mkdir(parents=True, exist_ok=True)

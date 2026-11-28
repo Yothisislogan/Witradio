@@ -424,7 +424,8 @@ class StacksProducerTests(unittest.TestCase):
         status.write_text(json.dumps({"unlocked": {"the_stacks": True}}))
         daemon = Daemon(self.ctx, sync)
         with patch.object(produce_monster_mix.MonsterMixProducer, "lead_hours", 0.0), \
-                patch.object(MilesProducer, "lead_hours", 0.0):  # not what this test is about
+                patch.object(MilesProducer, "lead_hours", 0.0), \
+                patch.object(daemon.glue, "produce_due", lambda now=None: []):  # not what this test is about
             results = daemon.cycle(datetime(2026, 11, 19, 9, 0))
         self.assertEqual(sync.media, [(["air/stacks/elsewhere.flac"], self.library)])
         self.assertIn(plan["plan_id"], [r.slot for r in results])
