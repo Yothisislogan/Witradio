@@ -1,0 +1,18 @@
+# Watches the playout from outside: mounts, stalls, silence, buffer depth,
+# backups, listener counts. Alerts by email when WRIT_SMTP_* is set (section 6.4).
+[Unit]
+Description=WIT-FM playout monitor
+After=network-online.target witfm-playout.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/home/ubuntu/witfm
+EnvironmentFile=/etc/witfm/stream.env
+ExecStart=/usr/bin/python3 mac/playout_monitor.py --station wit-next loop
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

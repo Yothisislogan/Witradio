@@ -1,0 +1,18 @@
+# The new station's API: now playing, the schedule, and the listener forms
+# (Miles Club, Ask the Professor). Port 8002 unless WRIT_NOW_PLAYING_PORT is set.
+[Unit]
+Description=WIT-FM station API (now playing, schedule, listener forms)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/home/ubuntu/witfm
+EnvironmentFile=/etc/witfm/stream.env
+ExecStart=/usr/bin/python3 mac/api_server.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

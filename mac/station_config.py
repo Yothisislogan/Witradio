@@ -399,6 +399,11 @@ def load_station_config(station_id: str | None = None, path: Path = CONFIG_PATH)
         if p is not None
     )
 
+    mount = str(stream.get("mount", f"/{selected}"))
+    override = os.environ.get("WRIT_STREAM_MOUNT", "").strip()
+    if override and os.environ.get("WRIT_STATION_ID", selected) == selected:
+        mount = override if override.startswith("/") else f"/{override}"  # the cutover: wit-next on /stream
+
     return StationConfig(
         id=selected,
         call_sign=str(raw.get("call_sign", selected.upper())),
@@ -410,7 +415,7 @@ def load_station_config(station_id: str | None = None, path: Path = CONFIG_PATH)
         stream=StreamConfig(
             icecast_host=str(stream.get("icecast_host", "localhost")),
             icecast_port=int(stream.get("icecast_port", 8000)),
-            mount=str(stream.get("mount", f"/{selected}")),
+            mount=mount,
             api_port=int(stream.get("api_port", 8001)),
             source_password=source_password,
             stream_name=str(stream.get("stream_name", raw.get("call_sign", selected.upper()))),

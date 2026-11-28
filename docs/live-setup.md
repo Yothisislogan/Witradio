@@ -623,6 +623,71 @@ python3 mac/backup.py restore voices --role halo --to ~/restore-voices
 Secrets (`~/.config/witradio/env`, SSH keys, API keys) aren't in these
 backups. Keep them in a password manager.
 
+### 6.8 Replace `/stream` with the new station (the Hetzner server)
+
+Decided November 28: skip the trial run on `/next` and put the new station
+straight on `/stream`. Until the Halo is producing, it plays its safe library,
+so stock that first: an empty safe library means near-silence. The old station
+is stopped and disabled, not deleted, so one command brings it back.
+
+The new station runs from its own folder under systemd, like everything else
+on the server (`deploy/systemd/`). `WRIT_STREAM_MOUNT=/stream` points it at
+`/stream`; Liquidsoap also serves `/lossless`.
+
+1. Get the code, beside the old station's folder:
+
+   ```bash
+   sudo -u ubuntu git clone -b claude/new-session-lo0i2u https://github.com/Yothisislogan/Witradio.git /home/ubuntu/witfm
+   ```
+
+2. Install Liquidsoap (2.2 on Ubuntu 24.04) and PyYAML:
+
+   ```bash
+   apt update && apt install -y liquidsoap python3-yaml
+   ```
+
+3. Load the old station's music as the safe library, labeled as WIT-FM's own
+   generated music:
+
+   ```bash
+   sudo -u ubuntu bash -c 'cd ~/witfm && python3 tools/pull_music.py local <music folder> --source safe --license generated --kind generated --credit "Made for WIT-FM" --no-spectral'
+   ```
+
+4. Add the station's settings to the environment file the old stream already
+   uses for its password:
+
+   ```bash
+   printf 'WRIT_STATION_ID=wit-next\nWRIT_STREAM_MOUNT=/stream\n' >> /etc/witfm/stream.env
+   ```
+
+5. Install the services:
+
+   ```bash
+   cp /home/ubuntu/witfm/deploy/systemd/witfm-*.service /etc/systemd/system/ && systemctl daemon-reload
+   ```
+
+6. Switch. `/stream` is silent for a few seconds:
+
+   ```bash
+   systemctl disable --now witfm && systemctl enable --now witfm-playout witfm-api witfm-monitor
+   ```
+
+7. Check that `/stream` and `/lossless` are both on Icecast, then listen:
+
+   ```bash
+   curl -s http://localhost:8000/status-json.xsl | python3 -m json.tool | grep listenurl
+   ```
+
+To go back to the old station:
+
+```bash
+systemctl disable --now witfm-playout && systemctl enable --now witfm
+```
+
+The website's player and the old `witfm-nowplaying` service still describe
+the old station. The new station's now-playing is
+`http://localhost:8002/now-playing` (`witfm-api`).
+
 ## 7. The Halo: writing and voicing the shows
 
 All the AI runs locally on the Halo: the script model, the voices and the

@@ -1,0 +1,20 @@
+# The new WIT-FM playout: Liquidsoap and the director (mac/playout.sh).
+# Paths match the Hetzner server (docs/live-setup.md, section 6.8): the code
+# in /home/ubuntu/witfm, settings and the source password in
+# /etc/witfm/stream.env (root only; systemd reads it before dropping to ubuntu).
+[Unit]
+Description=WIT-FM playout (Liquidsoap and the director)
+After=network-online.target icecast-witfm.service
+Wants=network-online.target icecast-witfm.service
+
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/home/ubuntu/witfm
+EnvironmentFile=/etc/witfm/stream.env
+ExecStart=/bin/bash mac/playout.sh wit-next
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

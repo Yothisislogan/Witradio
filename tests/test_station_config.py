@@ -63,6 +63,13 @@ class StationConfigTests(unittest.TestCase):
         # The live station keeps its mount until the Phase 3 cutover.
         self.assertEqual(load_station_config("writ-fm").stream.mount, "/stream")
 
+    def test_the_cutover_puts_wit_next_on_stream_and_leaves_the_others(self):
+        with patch.dict(os.environ, {"WRIT_STATION_ID": "wit-next", "WRIT_STREAM_MOUNT": "/stream"}):
+            self.assertEqual(load_station_config("wit-next").stream.mount, "/stream")
+            self.assertEqual(load_station_config("cdex-fm").stream.mount, "/cdex-fm")  # only the station named
+        with patch.dict(os.environ, {"WRIT_STATION_ID": "wit-next", "WRIT_STREAM_MOUNT": ""}):
+            self.assertEqual(load_station_config("wit-next").stream.mount, "/next")
+
     def test_llm_settings_resolve_from_config_and_environment(self):
         clean = {k: v for k, v in os.environ.items() if not k.startswith(("WRIT_LLM_", "SCRIPT_MODEL"))}
         with patch.dict(os.environ, clean, clear=True):
